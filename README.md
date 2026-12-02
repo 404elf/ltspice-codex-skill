@@ -1,8 +1,8 @@
-# LTspice Codex Skill v2
+# LTspice Agent Skill v2
 
 **用自然语言设计、仿真和验证电路，得到可编辑的 LTspice 原理图。**
 
-告诉 Codex 电路用途、供电和目标指标，它会生成 SPICE 网表，调用本机 LTspice 验证，再通过 Weave 转成 `.asc` 原理图。交付内容包括电路文件、仿真数据和验证报告；你可以继续在 LTspice 中打开、查看和修改。
+告诉你用的 AI 助手电路用途、供电和目标指标，它会生成 SPICE 网表，调用本机 LTspice 验证，再通过 Weave 转成可编辑的 `.asc` 原理图。Codex、Claude Code、Gemini CLI 和 OpenCode 可以共用同一份安装和仿真配置。[宿主接入指南](references/host-setup.md)
 
 [快速开始](#快速开始) · [使用示例](#使用示例) · [交付文件](#交付文件) · [常见问题](#常见问题) · [进阶文档](#进阶文档)
 
@@ -21,7 +21,7 @@
 
 ### 1. 准备环境
 
-当前安装与运行流程面向 **Windows**。你需要能够执行本机命令的 Codex，以及以下工具：
+当前安装与仿真流程面向 **Windows**。宿主需要能读取技能文件、执行本机程序并写入电路输出目录。准备以下工具：
 
 | 工具 | 用途 | 安装入口 |
 | --- | --- | --- |
@@ -31,23 +31,23 @@
 
 已有这些工具时可以直接复用。首次配置需要联网获取依赖；本仓库不包含 LTspice 安装包或专有模型。
 
-### 2. 让 Codex 安装并配置
+### 2. 让当前助手接入
 
-把下面这段话复制给 Codex：
+把下面这段话发给要用的助手。
 
 ```text
-请从 https://github.com/404elf/ltspice-codex-skill 的最新 main 分支安装并配置
-ltspice-sim-v2 Skill。先检查本机已有的 LTspice、Python、Node.js 和 npm，
-复用有效配置，并按仓库说明运行 bootstrap.py 完成初始化和验证。
-保留已有 LTspice 安装、用户配置和电路输出。
+请接入 ltspice-sim-v2。先找本机已有安装。若是旧版，请保留本机配置和电路输出，
+从 https://github.com/404elf/ltspice-codex-skill 的 main 原地更新。首次安装也使用这个仓库。
+按 references/host-setup.md 选择你能发现技能的入口，复用现有工具和配置。
+接入后确认你能读取 SKILL.md，并告诉我是否可以调用这台机器上的 LTspice。
 ```
 
-初始化会创建 Skill 专用 Python 环境，安装依赖，获取固定版本的 Weave，写入本机配置，并运行一个新的 RC 测试电路。成功后，Codex 会报告配置文件和输出目录的位置。
+首次初始化会创建专用 Python 环境、安装依赖、获取固定版本的 Weave，并用 RC 电路验证配置。同一台机器再接入其他宿主时，只需让它能找到这份安装。
 
 <details>
 <summary>手动配置（可选）</summary>
 
-将仓库 `main` 分支的内容安装到本机 Codex 的 Skill 目录后，在仓库根目录运行：
+首次安装时，将仓库检出到名为 `ltspice-sim-v2` 的固定目录。在该目录运行：
 
 ```powershell
 py -3 .\bootstrap.py
@@ -59,14 +59,14 @@ py -3 .\bootstrap.py
 py -3 .\bootstrap.py --check-only
 ```
 
-若系统没有 `py` 命令，可用已安装的 Python 3 解释器执行同一脚本。自定义 LTspice 路径和排错方法见 [配置与排错](references/operations.md)。
+若安装位于宿主的技能目录之外，按[宿主接入指南](references/host-setup.md)创建目录链接。若系统没有 `py` 命令，可用已安装的 Python 3 解释器执行同一脚本。自定义 LTspice 路径和排错方法见 [配置与排错](references/operations.md)。
 
 </details>
 
 ### 3. 试做第一个电路
 
 ```text
-$ltspice-sim-v2
+使用 ltspice-sim-v2。
 设计并仿真一个 1 kHz RC 低通滤波器，截止频率误差不超过 2%。
 输入为 AC 1 V，输出按高阻测量，扫频范围为 10 Hz～100 kHz。
 给我频响图、实测截止频率、可编辑的 ASC 原理图和验证报告。
@@ -139,7 +139,7 @@ $ltspice-sim-v2
 
 **已经安装过，怎么更新？**
 
-把下面这段话发给 Codex，无需重新安装 LTspice：
+把下面这段话发给已接入的助手。
 
 ```text
 请从 https://github.com/404elf/ltspice-codex-skill 的最新 main
@@ -169,7 +169,7 @@ PASS 只证明已声明的检查通过。没有填写定量验收要求时，只
 
 **找不到工具、模型或仿真失败怎么办？**
 
-把失败信息和当前文件交给 Codex。工具路径问题先检查本机配置；模型需要可读取的依赖；电气指标失败则查看测量值和日志。详细处理方法见 [配置与排错](references/operations.md)。
+把失败信息和当前文件交给助手。工具路径问题先检查本机配置；模型需要可读取的依赖；电气指标失败则查看测量值和日志。详细处理方法见 [配置与排错](references/operations.md)。
 
 ## 进阶文档
 
@@ -177,7 +177,8 @@ PASS 只证明已声明的检查通过。没有填写定量验收要求时，只
 
 | 文档 | 内容 |
 | --- | --- |
-| [SKILL.md](SKILL.md) | Codex 的完整执行与交付流程 |
+| [SKILL.md](SKILL.md) | 所有宿主共用的电路设计、执行与交付流程 |
+| [宿主接入指南](references/host-setup.md) | 选择技能目录、复用已有安装、验证新宿主入口 |
 | [验证计划与可运行示例](references/validation-intent.md) | 分析指令、测量字段、容差、标称与角落的验收要求 |
 | [电路检查要点](references/circuit-checks.md) | 常见标称值与实物选型、滤波器负载、运放反馈、电桥、开关电源等设计检查 |
 | [配置与排错](references/operations.md) | 本机配置、命令行入口、依赖和失败处理 |

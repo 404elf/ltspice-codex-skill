@@ -9,7 +9,9 @@ Interpret circuit-diagram requests and short follow-ups in the context of the pr
 
 ## Start
 
-Read `.ltspice-codex-config.json` beside this file for Python, LTspice, Weave, and the output root. Reuse valid configuration; no routine bootstrap, dependency reinstall, or helper-source inspection. For missing configuration or tool failures, read [setup and troubleshooting](references/operations.md).
+Use the directory containing this `SKILL.md` as the skill root. Read `.ltspice-codex-config.json` there for the shared Python, LTspice, Weave, and output paths. Commands below use PowerShell syntax. With another shell or a process tool, pass the same executable and arguments using that host's quoting rules. Simulation requires access to the configured Windows programs and a writable output directory.
+
+For a new host or a skill that does not appear in its catalog, follow the [host setup guide](references/host-setup.md). Reuse a working installation. For missing configuration or tool failures, read [setup and troubleshooting](references/operations.md).
 
 The canonical `.net`/`.cir` reported by the runner is the circuit source of truth. Plan topology, values, loads, analyses, quantitative requirements, and relevant tolerances before running. For loaded filters, op-amp feedback, bridges, or buck startup, read the relevant [circuit checks](references/circuit-checks.md) before choosing values. Preserve explicit user constraints; state reasonable assumptions where details do not affect the decision.
 

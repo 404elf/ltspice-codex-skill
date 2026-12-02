@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bootstrap the portable LTspice Codex Skill on Windows."""
+"""Configure the LTspice Agent Skill or link it to a host's skills directory."""
 
 from __future__ import annotations
 
@@ -382,22 +382,59 @@ def smoke_test(config: dict[str, object]) -> None:
 
 
 def check_only() -> None:
-    if not CONFIG_PATH.is_file():
-        print("No local configuration found. Run bootstrap.py to configure the skill.")
-        return
-    config = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
-    missing = [key for key in ("python", "ltspice", "node", "npm", "weave_cli")
-               if not Path(str(config[key])).exists()]
-    if missing:
-        fail("configured paths are missing: " + ", ".join(missing))
-    print(json.dumps(config, indent=2, ensure_ascii=False))
+    # Resolve the same configuration and legacy keys as the two runtime entrypoints.
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from run_validation_intent import load_config
+    from weave_convert import resolve_tools
+
+    try:
+        load_config(CONFIG_PATH)
+        weave_dir, node = resolve_tools(None, None, CONFIG_PATH)
+    except (ValueError, OSError) as exc:
+        fail(str(exc))
+    if not (weave_dir / "weave.js").is_file():
+        fail(f"Weave entrypoint not found in {weave_dir}")
+    if not shutil.which(node):
+        fail(f"Node.js not found: {node}")
+    print(CONFIG_PATH.read_text(encoding="utf-8-sig").strip())
+
+
+def link_skill(skills_dir: Path) -> None:
+    directory = skills_dir.expanduser().resolve()
+    entry = directory / "ltspice-sim-v2"
+    if os.path.lexists(entry):
+        if entry.exists() and entry.samefile(ROOT):
+            print(f"Already available: {entry}")
+            return
+        fail(f"Skill entry already exists at {entry}. Inspect it before linking.")
+    if directory == ROOT or ROOT in directory.parents:
+        fail("Choose a skills directory outside the installation.")
+    directory.mkdir(parents=True, exist_ok=True)
+    if os.name == "nt":
+        # Junctions work without Windows Developer Mode. Pass paths as data to PowerShell.
+        subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+             "New-Item -ItemType Junction -Path $env:LTSPICE_SKILL_ENTRY "
+             "-Target $env:LTSPICE_SKILL_ROOT -ErrorAction Stop | Out-Null"],
+            env={**os.environ, "LTSPICE_SKILL_ENTRY": str(entry), "LTSPICE_SKILL_ROOT": str(ROOT)},
+            check=True,
+        )
+    else:
+        entry.symlink_to(ROOT, target_is_directory=True)
+    print(f"Linked {entry} -> {ROOT}")
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Configure this portable LTspice Codex Skill.")
-    parser.add_argument("--check-only", action="store_true", help="check existing local configuration")
-    parser.add_argument("--skip-smoke-test", action="store_true", help="configure without running the RC smoke test")
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check-only", action="store_true", help="check existing local configuration")
+    mode.add_argument("--skip-smoke-test", action="store_true", help="configure without running the RC smoke test")
+    mode.add_argument("--link-skills", metavar="DIRECTORY", type=Path,
+                      help="expose this installation in a host's skills directory")
     args = parser.parse_args()
+    if args.link_skills is not None:
+        link_skill(args.link_skills)
+        return 0
     if args.check_only:
         check_only()
         return 0
