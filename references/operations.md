@@ -34,6 +34,19 @@ Use absolute script and input paths. Relative NET/intent paths resolve from the 
 
 Readable `.lib`/`.include` dependencies can be staged under the support directory. Binary or non-text model assets may not be stageable; require a usable model or a targeted dependency fix. Do not rewrite the LTspice installation, silently drop dependencies, or substitute a generic device.
 
+## Functional stage layout
+
+The finalizer recognizes standard five-pin LTspice op-amp symbols in three-op-amp instrumentation amplifiers and non-inverting Sallen-Key low-pass sections, including voltage followers and cascades. It matches pin connectivity independent of instance names and component values. The structured candidate draws the differential pair, gain-setting resistor, feedback loops and interstage signal wires together. Extra unrecognized branches or symbol footprints take the ordinary Weave path.
+
+For a different multistage circuit, the designing agent can supply functional groups as SPICE comments. Use one line per group in reading order, with a short ASCII title, and assign every top-level symbol exactly once. Include the sources, either with their input stage or in a separate group. For example, a two-section passive RC filter can carry these lines:
+
+```spice
+* @stage Input filter: V1 R1 C1
+* @stage Output filter: R2 C2
+```
+
+Each group is laid out with Weave, then assembled from left to right. Identically named node labels connect groups. The complete schematic must pass the full-net connectivity and geometry checks and the normal LTspice run. A malformed or unsuccessful plan falls back to the ordinary candidates. Inspect `selected.options.signal_flow`, `selected.options.declared_stages`, `selected.stages`, and candidate errors in the layout report. Prefer the automatically recognized wired layout for supported circuits.
+
 ## Offline visual review
 
 When the user asks about readability or a layout warning needs visual review, render the exact final `.asc` to PNG or SVG with an available local ASC/ASY renderer. Resolve the symbols from the circuit's staged `.asy` files and the matching installed LTspice library. Inspect the image directly for overlapping parts, wires through symbols, readable labels, and clear directives. For before/after comparisons use the same render scale and symbol library. Save any delivered preview in the support directory alongside the layout report.

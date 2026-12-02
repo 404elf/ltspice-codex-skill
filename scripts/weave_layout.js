@@ -7,6 +7,8 @@
 // overlap.
 const fs = require('fs');
 const path = require('path');
+const { recognizeSignalPath, drawSignalPath } = require('./signal_flow');
+const { drawDeclaredStages } = require('./stage_groups');
 
 function readNet(file) {
   const data = fs.readFileSync(file);
@@ -477,7 +479,8 @@ function applyCompactDisplay(ascText, netText, core) {
   const xs = [...parsed.wires.flatMap(w => [w[0], w[2]]), ...parsed.syms.map(s => s.x), 0];
   const x = Math.floor(Math.min(...xs) / 16) * 16;
   let y = Math.ceil((Math.max(...ys) + 64) / 16) * 16;
-  const directives = output.filter(line => /^TEXT\s/.test(line));
+  const isDirective = line => /^TEXT\s+-?\d+\s+-?\d+\s+\S+\s+\d+\s+!/.test(line);
+  const directives = output.filter(isDirective);
   const parameterLines = directives.filter(line => /^TEXT\s+.*!\.param\b/i.test(line));
   const otherLines = directives.filter(line => !parameterLines.includes(line));
   const positioned = otherLines.map(line => {
@@ -498,24 +501,41 @@ function applyCompactDisplay(ascText, netText, core) {
   }
   const sheetWidth = Math.ceil((Math.max(...xs, x + Math.max(0, ...directives.map(line => line.length * 8))) + 64) / 16) * 16;
   const sheetHeight = y + 64;
-  const drawing = output.filter(line => !/^TEXT\s/.test(line)).map(line => line.replace(/^SHEET (\d+) (\d+) (\d+)$/,
+  const drawing = output.filter(line => !isDirective(line)).map(line => line.replace(/^SHEET (\d+) (\d+) (\d+)$/,
     (_, number, width, height) => `SHEET ${number} ${Math.max(Number(width), sheetWidth)} ${Math.max(Number(height), sheetHeight)}`));
   return { asc: [...drawing, ...positioned, ''].join('\n'),
     mode: 'compact', hidden_values: hidden,
     parameter_section: parameterLines.length ? { x, y: parameterY, lines: parameterLines.length } : null };
 }
 
-async function convertBest(netText, { core, compare, preserveMetadata, explicitSubcircuits = [], symbolRoots = [] }) {
+async function convertBest(netText, { core, compare, preserveMetadata, explicitSubcircuits = [], symbolRoots = [], local = false }) {
   const attempts = [];
   let bestAccepted = null;
-  const modes = core.SAFE_MODES || [{}];
+  const modes = [...(core.SAFE_MODES || [{}])];
   loadSymbolWindows(netText, core, symbolRoots);
+  const plan = !local && recognizeSignalPath(netText, core);
+  if (plan) modes.push({ signal_flow: true });
+  if (!local && /^\s*\*\s*@stage\b/im.test(netText)) modes.push({ declared_stages: true });
+  let nativeSymbols;
   for (let mode = 0; mode < modes.length; mode++) {
     const options = modes[mode];
     const attempt = { mode, options, connectivity_errors: [], body_overlaps: [], unknown_symbols: [], unknown_text_geometry: [],
       estimated_text_conflicts: [], wire_body_conflicts: [], label_moves: [], area: null };
     try {
-      const generated = await core.convert(netText, options);
+      let generated;
+      if (options.signal_flow) {
+        const drawing = drawSignalPath(plan, nativeSymbols, core);
+        generated = drawing.asc;
+        attempt.stages = drawing.placements;
+      } else if (options.declared_stages) {
+        const renderLocal = text => convertBest(text, { core, compare, preserveMetadata, explicitSubcircuits, symbolRoots, local: true });
+        const drawing = await drawDeclaredStages(netText, nativeSymbols, core, renderLocal, parseAsc, rotatedBody, estimateTextBox);
+        generated = drawing.asc;
+        attempt.stages = drawing.stages;
+      } else {
+        generated = await core.convert(netText, options);
+        nativeSymbols ??= generated;
+      }
       const metadata = preserveMetadata(generated, netText, core, explicitSubcircuits);
       let asc = typeof metadata === 'string' ? metadata : metadata.text;
       const display = applyCompactDisplay(asc, netText, core);
@@ -536,7 +556,11 @@ async function convertBest(netText, { core, compare, preserveMetadata, explicitS
       attempts.push(attempt);
       if (!attempt.connectivity_errors.length && !layout.unknown_symbols.length
           && !layout.body_overlaps.length) {
-        if (!bestAccepted || compareScore(layout, bestAccepted.layout) < 0) {
+        const staged = options.signal_flow || options.declared_stages;
+        const prefer = staged ? !layout.wire_body_conflicts.length
+          && (!bestAccepted || layout.estimated_text_conflicts.length <= bestAccepted.layout.estimated_text_conflicts.length)
+          : !bestAccepted || compareScore(layout, bestAccepted.layout) < 0;
+        if (prefer) {
           bestAccepted = { mode, options, asc, layout, attempt };
         }
       }
@@ -562,6 +586,7 @@ async function convertBest(netText, { core, compare, preserveMetadata, explicitS
   return {
     status: 'PASS', selected_mode: bestAccepted.mode, attempts,
     selected: { mode: bestAccepted.mode, options: bestAccepted.options,
+      ...(bestAccepted.attempt.stages ? { stages: bestAccepted.attempt.stages } : {}),
       display: bestAccepted.attempt.display,
       label_moves: bestAccepted.attempt.label_moves,
       body_overlaps: layout.body_overlaps, unknown_symbols: layout.unknown_symbols,
@@ -569,6 +594,8 @@ async function convertBest(netText, { core, compare, preserveMetadata, explicitS
       estimated_text_conflicts: layout.estimated_text_conflicts,
       wire_body_conflicts: layout.wire_body_conflicts, area: layout.area },
     warnings: [
+      ...(modes.some(o => o.declared_stages) && !bestAccepted.options.declared_stages
+        ? ['Declared stage layout was not selected; see the corresponding candidate in attempts.'] : []),
       ...(layout.estimated_text_conflicts.length ? ['Estimated text collisions remain; text boxes are approximate.'] : []),
       ...(layout.unknown_text_geometry.length ? ['Some symbol text WINDOW positions use generic estimates because matching .asy files were unavailable.'] : []),
       ...(layout.wire_body_conflicts.length ? ['Wire segments enter symbol body bounds; pin contact is excluded.'] : []),

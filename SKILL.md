@@ -44,6 +44,8 @@ For dense passive circuits, prefer component names on the drawing and a readable
 
 For a working 电路图 / 原理图, deliver the editable `.asc` and its validation evidence, unless the user explicitly requests a different output format. An SVG/PNG preview must come from the verified circuit; independently drawing symbols and wires or checking SVG/XML syntax does not verify electrical connectivity. If the user explicitly wants only an illustration or no simulation, respect that scope and label the result unverified.
 
+For multistage experiments, keep the signal path easy to follow. The layout engine automatically recognizes supported three-op-amp instrumentation amplifiers and cascaded Sallen-Key low-pass stages. For other circuits with known functional stages, add optional [stage annotations](references/operations.md#functional-stage-layout) while authoring the NET, before validation. The user need not provide coordinates or annotations.
+
 After electrical PASS, convert that exact canonical NET once:
 
 ```powershell
