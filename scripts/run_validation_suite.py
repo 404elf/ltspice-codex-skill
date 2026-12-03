@@ -28,6 +28,7 @@ from PyLTSpice import RawRead
 
 from run_ltspice import run_simulation
 from parse_raw import trace_waveform
+from output_lock import OutputBusyError, output_lock
 from validation_support import (
     EvidenceStore,
     dependency_manifest,
@@ -1082,6 +1083,17 @@ def main() -> int:
     parser.add_argument("--dry-run", action="store_true", help="Run only static validation-spec checks; never invoke LTspice")
     parser.add_argument("--verbose-json", action="store_true", help="Print the complete validation summary JSON to stdout")
     args = parser.parse_args()
+
+    try:
+        with output_lock((args.output or args.net.resolve().parent).resolve(), inherited=True):
+            return _run(args)
+    except OutputBusyError as exc:
+        print(json.dumps({"status": "FAIL", "ok": False, "error": str(exc),
+                          "ltspice_runs": 0, "evidence_reused": 0}))
+        return 2
+
+
+def _run(args: argparse.Namespace) -> int:
 
     net = args.net.resolve()
     spec_path = args.spec.resolve()

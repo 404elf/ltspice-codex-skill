@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import argparse
 import ast
+import hashlib
 import json
 import math
+import os
 import re
 import shutil
 import subprocess
@@ -20,6 +22,7 @@ from pathlib import Path
 
 from validation_support import dependency_manifest, stage_net_with_dependencies
 from schematic_display import prepare_schematic_display
+from output_lock import LOCK_ENV, output_lock
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -255,7 +258,8 @@ def resolve_paths(net_value: object, config_path: Path | None = None, *, cwd: Pa
         else:
             output = net.parent if net.parent != root else root / net.stem
     except ValueError:
-        output = root / net.stem
+        source_id = hashlib.sha256(os.path.normcase(str(net)).encode("utf-8")).hexdigest()[:12]
+        output = root / f"{net.stem}-{source_id}"
     output = output.resolve()
     support = output / f"{net.stem}_files"
     return {
@@ -939,14 +943,21 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--config", "--config-file", dest="config", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
-    paths: dict[str, Path] | None = None
-    output: Path | None = None
     try:
         paths = resolve_paths(args.net, args.config)
         intent_path = _resolve(args.intent, Path.cwd().resolve())
         if not intent_path.is_file():
             raise IntentError(f"INTENT_NOT_FOUND: {intent_path}")
         normalized = normalize_intent(parse_intent_text(intent_path.read_text(encoding="utf-8-sig")))
+        with output_lock(paths["support"]) as lease:
+            return _execute(paths, normalized, lease)
+    except (OSError, IntentError) as exc:
+        print(json.dumps(_failure("intent", str(exc)), ensure_ascii=False, separators=(",", ":")))
+        return 2
+
+
+def _execute(paths: dict[str, Path], normalized: dict[str, object], lease: str) -> int:
+    try:
         canonical_net = prepare_canonical_net(
             paths, preserve_save=bool(normalized.get("preserve_save", False)),
             analyses=normalized["spec"]["analyses"],
@@ -971,7 +982,8 @@ def main(argv: list[str] | None = None) -> int:
     ]
     try:
         completed = subprocess.run(command, cwd=str(paths["root"]), capture_output=True, text=True,
-                                   encoding="utf-8", errors="replace", check=False)
+                                   encoding="utf-8", errors="replace", check=False,
+                                   env={**os.environ, LOCK_ENV: lease})
     except OSError as exc:
         print(json.dumps(_failure("suite", f"VALIDATION_TOOL_ERROR: {exc}", summary_path=summary_path),
                          ensure_ascii=False, separators=(",", ":")))

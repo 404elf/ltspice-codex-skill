@@ -284,11 +284,12 @@ class ValidationIntentTests(unittest.TestCase):
         with temp:
             paths = intent.resolve_paths("source/circuit.net", config, cwd=root)
         self.assertEqual(paths["net"], net.resolve())
-        self.assertEqual(paths["output"], (root / "out" / "circuit").resolve())
-        self.assertEqual(paths["support"], (root / "out" / "circuit" / "circuit_files").resolve())
-        self.assertEqual(paths["canonical_net"], (root / "out" / "circuit" / "circuit_files" / "circuit.net").resolve())
-        self.assertEqual(paths["asc"], (root / "out" / "circuit" / "circuit.asc").resolve())
-        self.assertEqual(paths["weave_result"], (root / "out" / "circuit" / "circuit_files" / "circuit.weave-verification.txt").resolve())
+        self.assertEqual(paths["output"].parent, (root / "out").resolve())
+        self.assertRegex(paths["output"].name, r"^circuit-[0-9a-f]{12}$")
+        self.assertEqual(paths["support"], paths["output"] / "circuit_files")
+        self.assertEqual(paths["canonical_net"], paths["support"] / "circuit.net")
+        self.assertEqual(paths["asc"], paths["output"] / "circuit.asc")
+        self.assertEqual(paths["weave_result"], paths["support"] / "circuit.weave-verification.txt")
         self.assertEqual(paths["ltspice"], (root / "LTspice.exe").resolve())
         self.assertEqual(paths["config"], config.resolve())
 
@@ -301,7 +302,7 @@ class ValidationIntentTests(unittest.TestCase):
         with temp, patch.object(intent.subprocess, "run", return_value=completed) as run, contextlib.redirect_stdout(output):
             code = intent.main(["--net", str(net), "--intent", str(intent_file), "--config", str(config)])
             self.assertEqual(code, 0)
-            delivery = root / "out" / "circuit"
+            delivery = intent.resolve_paths(net, config)["output"]
             support = delivery / "circuit_files"
             canonical = support / "circuit.net"
             self.assertTrue(canonical.is_file())
@@ -332,7 +333,7 @@ class ValidationIntentTests(unittest.TestCase):
         paths = intent.resolve_paths(str(net), config)
         with temp:
             canonical = intent.prepare_canonical_net(paths)
-            support = root / "out" / "circuit" / "circuit_files"
+            support = paths["support"]
             self.assertEqual(canonical, (support / "circuit.net").resolve())
             self.assertIn(".include deps/001_device.lib", canonical.read_text(encoding="utf-8"))
             self.assertTrue((support / "deps" / "001_device.lib").is_file())

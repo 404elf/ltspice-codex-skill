@@ -14,6 +14,7 @@ from pathlib import Path
 
 from run_ltspice import run_simulation
 from validation_support import dependency_manifest
+from output_lock import OutputBusyError, output_lock
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -198,6 +199,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--result", type=Path)
     parser.add_argument("--force", action="store_true")
     args = parser.parse_args(argv)
+
+    try:
+        with output_lock(args.net.resolve().parent):
+            return _convert(args)
+    except OutputBusyError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+
+
+def _convert(args: argparse.Namespace) -> int:
 
     net = args.net.resolve()
     try:
