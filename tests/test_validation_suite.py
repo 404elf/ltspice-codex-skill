@@ -99,6 +99,25 @@ class ValidationSuiteUnitTests(unittest.TestCase):
                 self.assertFalse(ok)
                 self.assertIn("finite", reason or "")
 
+    def test_percentage_tolerance_needs_a_meaningful_target(self) -> None:
+        net = "V1 in 0 1\nR1 in 0 1k\n.op\n.end\n"
+        for limits, message in (
+            ({"tolerance_percent": 2}, "requires a target"),
+            ({"target": "0m", "tolerance_percent": 2}, "use min/max"),
+        ):
+            with self.subTest(limits=limits):
+                report = dry_run_spec(net, Path("bias.net"), {
+                    "analyses": ["op"], "metrics": {"bias": {"kind": "final", "trace": "V(in)", **limits}},
+                })
+                self.assertFalse(report["ok"])
+                self.assertTrue(any(message in error for error in report["errors"]))
+                ok, reason = check_metric(0.019, limits)
+                self.assertFalse(ok)
+                self.assertIn(message, reason or "")
+        self.assertTrue(check_metric(0, {"target": 0, "tolerance_percent": 0})[0])
+        self.assertFalse(check_metric(0.019, {"target": 0})[0])
+        self.assertTrue(check_metric(0.019, {"min": -0.02, "max": 0.02})[0])
+
     def test_axis_measurements_require_coverage_and_keep_nearest_sample(self) -> None:
         axis = np.array([10., 100., 1000.])
         values = {"V(out)": np.array([1., 0.8, 0.5]), "V(in)": np.ones(3)}
@@ -118,12 +137,32 @@ class ValidationSuiteUnitTests(unittest.TestCase):
             for data in (np.ones(3), np.zeros(3)):
                 with self.subTest(response=response, data=data), self.assertRaises(ValueError):
                     suite.metric_value(spec, axis, {"V(out)": data})
-        self.assertEqual(suite.metric_value(
-            {"kind": "fc_3db", "trace": "V(out)", "response": "lowpass"},
-            axis, {"V(out)": np.array([1., 0.8, 0.5])}), 1000.)
-        self.assertEqual(suite.metric_value(
-            {"kind": "fc_3db", "trace": "V(out)", "response": "highpass"},
-            axis, {"V(out)": np.array([0.5, 0.8, 1.])}), 10.)
+
+    def test_cutoff_interpolates_the_first_crossing_from_the_peak(self) -> None:
+        axis = np.array([25., 50., 100., 400., 1600., 3200., 6400.])
+        gain = np.array([0.25, 0.9, 0.5, 1., 0.5, 0.9, 0.25])
+        reference = 1j * np.arange(1, 8)
+        values = {"V(out)": gain * reference, "V(in)": reference}
+        # Half power lies halfway in dB between magnitudes 1 and 0.5.
+        for direction, expected in (("lowpass", 800.), ("highpass", 200.)):
+            spec = {"kind": "fc_3db", "trace": "V(out)", "reference": "V(in)", "response": direction}
+            with self.subTest(direction=direction):
+                self.assertAlmostEqual(suite.metric_value(spec, axis, values), expected)
+
+    def test_cutoff_preserves_exact_hits_and_handles_zero_endpoints(self) -> None:
+        spec = {"kind": "cutoff_3db", "trace": "V(out)"}
+        threshold = 1 / np.sqrt(2.)
+        axis = np.array([100., 1000., 10000.])
+        exact = {"V(out)": np.array([1., threshold, 0.])}
+        self.assertEqual(suite.metric_value(spec, axis, exact), 1000.)
+        for bad_axis in (np.array([100., 100., 1000.]), axis[::-1]):
+            with self.assertRaisesRegex(ValueError, "strictly increasing"):
+                suite.metric_value(spec, bad_axis, exact)
+        highpass = {**spec, "response": "highpass"}
+        self.assertAlmostEqual(suite.metric_value(
+            highpass, np.array([10., 110.]), {"V(out)": np.array([0., 1.])}), 10 + 100 * threshold)
+        self.assertAlmostEqual(suite.metric_value(
+            spec, np.array([0., 100.]), {"V(out)": np.array([1., 0.5])}), 200 * (1 - threshold))
 
     def test_invalid_waveform_data_fails_the_metric(self) -> None:
         spec = {"kind": "gain_at", "trace": "V(out)", "reference": "V(in)", "x": 10}

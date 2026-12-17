@@ -26,7 +26,7 @@
       "kind": "fc_3db",
       "response": "lowpass",
       "target": 1000,
-      "tolerance_percent": 20
+      "tolerance_percent": 2
     }
   }
 }

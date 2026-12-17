@@ -80,9 +80,11 @@ Each requirement needs `measure` and `signal`; use `name` for stable reporting a
 | `abs_max` | Maximum magnitude, including complex AC samples. |
 | `value_at` | Requires `at`; returns the real value at the nearest saved axis sample. |
 | `gain_at` | Requires `at` and `reference`; returns a linear magnitude ratio, not dB or phase. |
-| `fc_3db` | `response` is `lowpass` (default) or `highpass`; normally supply the input trace as `reference`. Returns a sampled -3 dB edge relative to the maximum magnitude in the sweep. |
+| `fc_3db` | Set `response` to `lowpass` (default) or `highpass`. Normally supply the input trace as `reference`. Returns the interpolated half-power frequency relative to the maximum magnitude in the sweep. |
 
-Use `min`/`max` for explicit bounds or `target` plus `tolerance` for a percentage band. `tolerance: 5` means 5%, not 0.05. Omitting tolerance with a target means zero tolerance; do not accidentally require exact floating-point equality. For a zero target, prefer explicit absolute `min`/`max` bounds. Numbers must be finite; Boolean values are not engineering quantities. Target/axis/bound values accept SPICE suffixes (`k`, `meg`, `m`, `u`, `n`, etc.); `m` means milli.
+Use `min`/`max` for explicit bounds or `target` plus `tolerance` for a percentage band. `tolerance: 5` means 5% of the target's absolute value. A tolerance requires a target. Omitting tolerance with a target requires exact equality. A zero target accepts only zero tolerance. To allow ±20 mV around zero, use `"min": -0.02, "max": 0.02` without a target.
+
+Numbers must be finite. Boolean values are not engineering quantities. Target/axis/bound values accept SPICE suffixes (`k`, `meg`, `m`, `u`, `n`, etc.). `m` means milli.
 
 Component tolerances and requirement tolerances are different: one varies the circuit, the other defines acceptance. Do not interchange them.
 
@@ -104,7 +106,8 @@ This uses the earlier RC NET. The nominal requirement is checked only at nominal
 Measurement coverage matters:
 
 - `value_at` uses absolute simulation time for transient data, including the RAW saved-time offset. `value_at` and `gain_at` reject points outside the simulated axis range; choose adequate sample density inside it. They use the nearest sample, without interpolation.
-- `fc_3db` needs a nonzero response and an observed crossing. Sweep across both the passband and stopband, and make frequency resolution small relative to the permitted error. Low-pass returns the first below-threshold sample after the peak; high-pass returns the last below-threshold sample before it. This metric does not establish a general band-pass or resonant-filter specification.
+- `fc_3db` searches from the sampled peak toward higher frequencies for low-pass and lower frequencies for high-pass. It uses the first crossing of peak magnitude divided by √2. An exact hit keeps its frequency. Otherwise the two adjacent samples determine the crossing by linear interpolation of dB against log frequency. If a magnitude is zero or a frequency is nonpositive, interpolation uses linear units instead.
+- Sweep across both the passband and stopband. A missing crossing fails the measurement. Interpolation cannot recover an unsampled peak or a narrow feature, so use adequate resolution for the requested tolerance. This metric does not establish a general band-pass or resonant-filter specification.
 - Transient aggregate metrics include startup unless the analysis's saved interval excludes it. Use separate analyses when both startup and steady-state behavior matter. For example, `.tran 0 25m 20m 100n` simulates to 25 ms and saves 20-25 ms; the stop time is absolute, not the saved duration. `.tran 0 5m 20m` saves no useful interval and is rejected before simulation.
 - Invalid/non-finite trace values or undefined references fail the measurement. Do not treat missing coverage as proof of compliance.
 

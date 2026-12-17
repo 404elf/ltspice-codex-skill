@@ -42,7 +42,7 @@ from validation_support import (
 )
 
 
-SUITE_VERSION = "7"
+SUITE_VERSION = "8"
 PREFLIGHT_VERSION = "3"
 ANALYSIS_RE = re.compile(r"^\s*\.(tran|ac|dc|op|noise|tf|pz)\b", re.IGNORECASE)
 SUFFIXES = {
@@ -262,6 +262,18 @@ def _metric_analysis_target(raw: dict[str, object], analyses: list[dict[str, obj
     return matches[0] if len(matches) == 1 else None
 
 
+def _tolerance_error(limits: dict[str, float]) -> str | None:
+    if "tolerance_percent" not in limits:
+        return None
+    if limits["tolerance_percent"] < 0:
+        return "tolerance_percent must not be negative"
+    if "target" not in limits:
+        return "tolerance_percent requires a target"
+    if limits["target"] == 0 and limits["tolerance_percent"] != 0:
+        return "a zero target cannot have a nonzero percentage tolerance; use min/max for absolute limits"
+    return None
+
+
 def dry_run_spec(source_text: str, net: Path, spec: object) -> dict[str, object]:
     """Validate the spec without invoking LTspice or reading a RAW file."""
 
@@ -356,20 +368,17 @@ def dry_run_spec(source_text: str, net: Path, spec: object) -> dict[str, object]
             errors.append(f"metric {metric_name}: {kind} needs an analysis axis and cannot use .op")
         if kind in {"value_at", "value_at_x", "gain_at", "gain_at_frequency"} and "x" not in raw_metric:
             errors.append(f"metric {metric_name}: x is required for {kind}")
+        numbers = {}
         for numeric_field in ("x", "target", "tolerance_percent", "min", "max"):
             if numeric_field in raw_metric:
                 try:
-                    numeric_value = parse_number(raw_metric[numeric_field])
-                    if numeric_field == "tolerance_percent" and numeric_value < 0:
-                        errors.append(f"metric {metric_name}: tolerance_percent must not be negative")
+                    numbers[numeric_field] = parse_number(raw_metric[numeric_field])
                 except ValueError:
                     errors.append(f"metric {metric_name}: {numeric_field} must be numeric")
-        if "min" in raw_metric and "max" in raw_metric:
-            try:
-                if parse_number(raw_metric["min"]) > parse_number(raw_metric["max"]):
-                    errors.append(f"metric {metric_name}: min must not exceed max")
-            except ValueError:
-                pass
+        if error := _tolerance_error(numbers):
+            errors.append(f"metric {metric_name}: {error}")
+        if "min" in numbers and "max" in numbers and numbers["min"] > numbers["max"]:
+            errors.append(f"metric {metric_name}: min must not exceed max")
         if kind in {"fc_3db", "cutoff_3db"} and str(raw_metric.get("response", "lowpass")).lower() not in {"lowpass", "highpass"}:
             errors.append(f"metric {metric_name}: response must be lowpass or highpass")
 
@@ -778,6 +787,35 @@ def raw_arrays(raw_path: Path, traces: list[str]) -> tuple[np.ndarray, dict[str,
     return axis, values
 
 
+def _cutoff_frequency(x: np.ndarray, response: np.ndarray, direction: str) -> float:
+    if response.size < 2:
+        raise ValueError("not enough samples for fc_3db")
+    if not np.all(x[1:] > x[:-1]):
+        raise ValueError("fc_3db requires a strictly increasing analysis axis")
+    peak = int(np.argmax(response))
+    if not np.all(np.isfinite(response)) or response[peak] <= 0:
+        raise ValueError("fc_3db requires a finite, nonzero response")
+
+    # Walk from the peak toward the requested stopband, even with multiple crossings.
+    threshold = float(response[peak]) / math.sqrt(2.0)
+    step = -1 if direction == "highpass" else 1
+    crossings = np.flatnonzero(response[peak::step] <= threshold)
+    if not crossings.size:
+        raise ValueError("no -3 dB crossing in simulated range; extend the sweep")
+    stop = peak + step * int(crossings[0])
+    if response[stop] == threshold:
+        return float(x[stop])
+
+    # Order by rising magnitude for np.interp. A Bode plot is linear in dB and log(f).
+    pair = [stop, stop - step]
+    levels = response[pair].astype(float)
+    frequencies = x[pair].astype(float)
+    if levels[0] > 0 and np.all(frequencies > 0):
+        return math.exp(np.interp(math.log(threshold), np.log(levels), np.log(frequencies)))
+    # A zero magnitude or nonpositive axis endpoint has no real logarithm.
+    return float(np.interp(threshold, levels, frequencies))
+
+
 def metric_value(
     spec: dict[str, object], axis: np.ndarray, values: dict[str, np.ndarray],
     *, analysis_kind: str | None = None,
@@ -853,27 +891,8 @@ def metric_value(
             if np.any(np.abs(reference_data) == 0):
                 raise ValueError("cutoff reference is zero in simulated range")
             response = response / np.abs(reference_data)
-        if response.size < 2:
-            raise ValueError("not enough samples for fc_3db")
-        if not np.all(np.diff(x) > 0):
-            raise ValueError("fc_3db requires a strictly increasing analysis axis")
-        if not np.all(np.isfinite(response)) or np.max(response) <= 0:
-            raise ValueError("fc_3db requires a finite, nonzero response")
-        threshold = float(np.max(response)) / math.sqrt(2.0)
         direction = str(spec.get("response", "lowpass")).lower()
-        if direction == "highpass":
-            indices = np.where(response <= threshold)[0]
-            indices = indices[indices < int(np.argmax(response))]
-            if not indices.size:
-                raise ValueError("no -3 dB crossing in simulated range; extend the sweep")
-            index = int(indices[-1])
-        else:
-            peak = int(np.argmax(response))
-            indices = np.where(response[peak:] <= threshold)[0]
-            if not indices.size:
-                raise ValueError("no -3 dB crossing in simulated range; extend the sweep")
-            index = peak + int(indices[0])
-        return float(x[index])
+        return _cutoff_frequency(x, response, direction)
     raise ValueError(f"unsupported metric kind: {kind}")
 
 
@@ -910,20 +929,16 @@ def check_metric(value: float, spec: dict[str, object]) -> tuple[bool, str | Non
         limits = {key: parse_number(spec[key]) for key in ("min", "max", "target", "tolerance_percent") if key in spec}
     except ValueError as exc:
         return False, str(exc)
+    if error := _tolerance_error(limits):
+        return False, error
     if "min" in limits and value < limits["min"]:
         return False, f"value {value} < min {spec['min']}"
     if "max" in limits and value > limits["max"]:
         return False, f"value {value} > max {spec['max']}"
     if "target" in limits:
         target = limits["target"]
-        tolerance = limits.get("tolerance_percent", 0.0) / 100.0
-        if tolerance < 0:
-            return False, f"tolerance_percent {spec.get('tolerance_percent')} must not be negative"
-        if abs(target) > np.finfo(float).tiny:
-            delta = abs(target) * tolerance
-            lower, upper = target - delta, target + delta
-        else:
-            lower, upper = -tolerance, tolerance
+        delta = abs(target) * (limits.get("tolerance_percent", 0.0) / 100.0)
+        lower, upper = target - delta, target + delta
         if not lower <= value <= upper:
             return False, f"value {value} outside target band [{lower}, {upper}]"
     return True, None
